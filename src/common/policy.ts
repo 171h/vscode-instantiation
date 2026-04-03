@@ -3,8 +3,13 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { localize } from '../../nls';
-import { IDefaultAccount } from './defaultAccount';
+import { localize } from '../nls';
+import { IPolicyData } from './defaultAccount';
+
+/**
+ * System-wide policy file path for Linux systems.
+ */
+export const LINUX_SYSTEM_POLICY_FILE_PATH = '/etc/vscode/policy.json';
 
 export type PolicyName = string;
 export type LocalizedValue = {
@@ -91,5 +96,5 @@ export interface IPolicy {
 	 *
 	 * If `undefined`, the feature's setting is not locked and can be overridden by other means.
 	 */
-	readonly value?: (account: IDefaultAccount) => string | number | boolean | undefined;
+	readonly value?: (policyData: IPolicyData) => string | number | boolean | undefined;
 }

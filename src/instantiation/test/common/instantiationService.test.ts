@@ -2,16 +2,15 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { describe, it } from 'vitest';
 
 import assert from 'assert';
 import { Emitter, Event } from '../../../common/event';
 import { dispose } from '../../../common/lifecycle';
-// import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils';
 import { SyncDescriptor } from '../../common/descriptors';
 import { createDecorator, IInstantiationService, ServicesAccessor } from '../../common/instantiation';
 import { InstantiationService } from '../../common/instantiationService';
 import { ServiceCollection } from '../../common/serviceCollection';
-import { describe, expect, it, beforeEach } from 'vitest'
 
 const IService1 = createDecorator<IService1>('service1');
 
@@ -266,10 +265,8 @@ describe('Instantiation Service', () => {
 				accessor.get(IService1);
 			});
 		} catch (err) {
-			// @ts-ignore
-			assert.ok(err.name);
-			// @ts-ignore
-			assert.ok(err.message);
+			assert.ok((err as Error).name);
+			assert.ok((err as Error).message);
 		}
 	});
 
@@ -291,7 +288,7 @@ describe('Instantiation Service', () => {
 
 	it('Invoke - get service, optional', function () {
 		const collection = new ServiceCollection([IService1, new Service1()]);
-		const service = new InstantiationService(collection);
+		const service = new InstantiationService(collection, true);
 
 		function test(accessor: ServicesAccessor) {
 			assert.ok(accessor.get(IService1) instanceof Service1);
@@ -815,6 +812,4 @@ describe('Instantiation Service', () => {
 		assert.throws(() => insta2.createInstance(Consumer)); // child is disposed by parent
 		assert.throws(() => insta1.createInstance(Consumer));
 	});
-
-	// ensureNoDisposablesAreLeakedInTestSuite();
 });

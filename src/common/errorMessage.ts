@@ -5,7 +5,7 @@
 
 import * as arrays from './arrays';
 import * as types from './types';
-import * as nls from '../../nls';
+import * as nls from '../nls';
 import { IAction } from './actions';
 
 function exceptionToErrorMessage(exception: any, verbose: boolean): string {

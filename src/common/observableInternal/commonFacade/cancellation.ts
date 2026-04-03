@@ -4,4 +4,4 @@
  *--------------------------------------------------------------------------------------------*/
 
 export { CancellationError } from '../../errors';
-export { CancellationToken, CancellationTokenSource } from '../../cancellation';
+export { CancellationToken, CancellationTokenSource, cancelOnDispose } from '../../cancellation';

@@ -3,24 +3,27 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { EqualityComparer, strictEquals } from '../equals';
-import { BugIndicatingError } from '../errors';
-import { IObservable, IObservableWithChange, ISettableObservable, subtransaction } from './base';
-import { IChangeTracker } from './changeTracker';
-import { DebugNameData, DebugOwner } from './debugName';
-import { DerivedWithSetter, IDerivedReader } from './derived';
+import { EqualityComparer, strictEquals, BugIndicatingError } from '../commonFacade/deps';
+import { IObservable, IObservableWithChange, ISettableObservable } from '../base';
+import { subtransaction } from '../transaction';
+import { IChangeTracker } from '../changeTracker';
+import { DebugNameData, DebugOwner } from '../debugName';
+import { DerivedWithSetter, IDerivedReader } from '../observables/derivedImpl';
+import { DebugLocation } from '../debugLocation';
 
 export interface IReducerOptions<T, TChangeSummary = void, TOutChange = void> {
 	/**
 	 * Is called to create the initial value of the observable when it becomes observed.
 	*/
 	initial: T | (() => T);
+
 	/**
 	 * Is called to dispose the observable value when it is no longer observed.
 	*/
 	disposeFinal?(value: T): void;
 	changeTracker?: IChangeTracker<TChangeSummary>;
 	equalityComparer?: EqualityComparer<T>;
+
 	/**
 	 * Applies the changes to the value.
 	 * Use `reader.reportChange` to report change details or to report a change if the same value is returned.
@@ -33,6 +36,7 @@ export interface IReducerOptions<T, TChangeSummary = void, TOutChange = void> {
  * Additionally, a reducer can report how that state changed.
 */
 export function observableReducer<T, TInChanges, TOutChange = void>(owner: DebugOwner, options: IReducerOptions<T, TInChanges, TOutChange>): SimplifyObservableWithChange<T, TOutChange> {
+	// eslint-disable-next-line local/code-no-any-casts
 	return observableReducerSettable<T, TInChanges, TOutChange>(owner, options) as any;
 }
 
@@ -71,7 +75,8 @@ export function observableReducerSettable<T, TInChanges, TOutChange = void>(owne
 				prevValue = value;
 				d.setValue(value, tx, change);
 			});
-		}
+		},
+		DebugLocation.ofCaller()
 	);
 
 	return d;

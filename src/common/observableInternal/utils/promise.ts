@@ -2,8 +2,10 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import { IObservable, observableValue, transaction } from './base';
-import { derived } from './derived';
+import { IObservable } from '../base';
+import { transaction } from '../transaction';
+import { derived } from '../observables/derived';
+import { observableValue } from '../observables/observableValue';
 
 export class ObservableLazy<T> {
 	private readonly _value = observableValue<T | undefined>(this, undefined);
@@ -21,7 +23,7 @@ export class ObservableLazy<T> {
 	 * Returns the cached value.
 	 * Computes the value if the value has not been cached yet.
 	 */
-	public getValue() {
+	public getValue(): T {
 		let v = this._value.get();
 		if (!v) {
 			v = this._computeValue();
@@ -37,6 +39,10 @@ export class ObservableLazy<T> {
 export class ObservablePromise<T> {
 	public static fromFn<T>(fn: () => Promise<T>): ObservablePromise<T> {
 		return new ObservablePromise(fn());
+	}
+
+	public static resolved<T>(value: T): ObservablePromise<T> {
+		return new ObservablePromise(Promise.resolve(value));
 	}
 
 	private readonly _value = observableValue<PromiseResult<T> | undefined>(this, undefined);
@@ -67,6 +73,14 @@ export class ObservablePromise<T> {
 			throw error;
 		});
 	}
+
+	public readonly resolvedValue = derived(this, reader => {
+		const result = this.promiseResult.read(reader);
+		if (!result) {
+			return undefined;
+		}
+		return result.getDataOrThrow();
+	});
 }
 
 export class PromiseResult<T> {

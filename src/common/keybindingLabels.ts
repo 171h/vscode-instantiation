@@ -5,7 +5,7 @@
 
 import { Modifiers } from './keybindings';
 import { OperatingSystem } from './platform';
-import * as nls from '../../nls';
+import * as nls from '../nls';
 
 export interface ModifierLabels {
 	readonly ctrlKey: string;

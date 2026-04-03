@@ -3,174 +3,19 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { BaseObservable, IObservable, IObservableWithChange, IObserver, IReader, ISettableObservable, ITransaction, _setDerivedOpts, } from './base';
-import { DebugNameData, DebugOwner, IDebugNameData } from './debugName';
-import { BugIndicatingError, DisposableStore, EqualityComparer, IDisposable, assertFn, onBugIndicatingError, strictEquals } from './commonFacade/deps';
-import { getLogger } from './logging/logging';
-import { IChangeTracker } from './changeTracker';
+import { IObservable, IObservableWithChange, IObserver, IReaderWithStore, ISettableObservable, ITransaction, } from '../base';
+import { BaseObservable } from './baseObservable';
+import { DebugNameData } from '../debugName';
+import { BugIndicatingError, DisposableStore, EqualityComparer, assertFn, onBugIndicatingError } from '../commonFacade/deps';
+import { getLogger } from '../logging/logging';
+import { IChangeTracker } from '../changeTracker';
+import { DebugLocation } from '../debugLocation';
 
-export interface IDerivedReader<TChange = void> extends IReader {
+export interface IDerivedReader<TChange = void> extends IReaderWithStore {
 	/**
 	 * Call this to report a change delta or to force report a change, even if the new value is the same as the old value.
 	*/
 	reportChange(change: TChange): void;
-}
-
-/**
- * Creates an observable that is derived from other observables.
- * The value is only recomputed when absolutely needed.
- *
- * {@link computeFn} should start with a JS Doc using `@description` to name the derived.
- */
-export function derived<T, TChange = void>(computeFn: (reader: IDerivedReader<TChange>) => T): IObservable<T>;
-export function derived<T, TChange = void>(owner: DebugOwner, computeFn: (reader: IDerivedReader<TChange>) => T): IObservable<T>;
-export function derived<T, TChange = void>(computeFnOrOwner: ((reader: IDerivedReader<TChange>) => T) | DebugOwner, computeFn?: ((reader: IDerivedReader<TChange>) => T) | undefined): IObservable<T> {
-	if (computeFn !== undefined) {
-		return new Derived(
-			new DebugNameData(computeFnOrOwner, undefined, computeFn),
-			computeFn,
-			undefined,
-			undefined,
-			strictEquals
-		);
-	}
-	return new Derived(
-		new DebugNameData(undefined, undefined, computeFnOrOwner as any),
-		computeFnOrOwner as any,
-		undefined,
-		undefined,
-		strictEquals
-	);
-}
-
-export function derivedWithSetter<T>(owner: DebugOwner | undefined, computeFn: (reader: IReader) => T, setter: (value: T, transaction: ITransaction | undefined) => void): ISettableObservable<T> {
-	return new DerivedWithSetter(
-		new DebugNameData(owner, undefined, computeFn),
-		computeFn,
-		undefined,
-		undefined,
-		strictEquals,
-		setter,
-	);
-}
-
-export function derivedOpts<T>(
-	options: IDebugNameData & {
-		equalsFn?: EqualityComparer<T>;
-		onLastObserverRemoved?: (() => void);
-	},
-	computeFn: (reader: IReader) => T
-): IObservable<T> {
-	return new Derived(
-		new DebugNameData(options.owner, options.debugName, options.debugReferenceFn),
-		computeFn,
-		undefined,
-		options.onLastObserverRemoved,
-		options.equalsFn ?? strictEquals
-	);
-}
-
-_setDerivedOpts(derivedOpts);
-
-/**
- * Represents an observable that is derived from other observables.
- * The value is only recomputed when absolutely needed.
- *
- * {@link computeFn} should start with a JS Doc using `@description` to name the derived.
- *
- * Use `createEmptyChangeSummary` to create a "change summary" that can collect the changes.
- * Use `handleChange` to add a reported change to the change summary.
- * The compute function is given the last change summary.
- * The change summary is discarded after the compute function was called.
- *
- * @see derived
- */
-export function derivedHandleChanges<T, TChangeSummary>(
-	options: IDebugNameData & {
-		changeTracker: IChangeTracker<TChangeSummary>;
-		equalityComparer?: EqualityComparer<T>;
-	},
-	computeFn: (reader: IReader, changeSummary: TChangeSummary) => T
-): IObservable<T> {
-	return new Derived(
-		new DebugNameData(options.owner, options.debugName, undefined),
-		computeFn,
-		options.changeTracker,
-		undefined,
-		options.equalityComparer ?? strictEquals
-	);
-}
-
-export function derivedWithStore<T>(computeFn: (reader: IReader, store: DisposableStore) => T): IObservable<T>;
-export function derivedWithStore<T>(owner: DebugOwner, computeFn: (reader: IReader, store: DisposableStore) => T): IObservable<T>;
-export function derivedWithStore<T>(computeFnOrOwner: ((reader: IReader, store: DisposableStore) => T) | DebugOwner, computeFnOrUndefined?: ((reader: IReader, store: DisposableStore) => T)): IObservable<T> {
-	let computeFn: (reader: IReader, store: DisposableStore) => T;
-	let owner: DebugOwner;
-	if (computeFnOrUndefined === undefined) {
-		computeFn = computeFnOrOwner as any;
-		owner = undefined;
-	} else {
-		owner = computeFnOrOwner;
-		computeFn = computeFnOrUndefined as any;
-	}
-
-	// Intentionally re-assigned in case an inactive observable is re-used later
-	// eslint-disable-next-line local/code-no-potentially-unsafe-disposables
-	let store = new DisposableStore();
-
-	return new Derived(
-		new DebugNameData(owner, undefined, computeFn),
-		r => {
-			if (store.isDisposed) {
-				store = new DisposableStore();
-			} else {
-				store.clear();
-			}
-			return computeFn(r, store);
-		},
-		undefined,
-		() => store.dispose(),
-		strictEquals,
-	);
-}
-
-export function derivedDisposable<T extends IDisposable | undefined>(computeFn: (reader: IReader) => T): IObservable<T>;
-export function derivedDisposable<T extends IDisposable | undefined>(owner: DebugOwner, computeFn: (reader: IReader) => T): IObservable<T>;
-export function derivedDisposable<T extends IDisposable | undefined>(computeFnOrOwner: ((reader: IReader) => T) | DebugOwner, computeFnOrUndefined?: ((reader: IReader) => T)): IObservable<T> {
-	let computeFn: (reader: IReader) => T;
-	let owner: DebugOwner;
-	if (computeFnOrUndefined === undefined) {
-		computeFn = computeFnOrOwner as any;
-		owner = undefined;
-	} else {
-		owner = computeFnOrOwner;
-		computeFn = computeFnOrUndefined as any;
-	}
-
-	let store: DisposableStore | undefined = undefined;
-	return new Derived(
-		new DebugNameData(owner, undefined, computeFn),
-		r => {
-			if (!store) {
-				store = new DisposableStore();
-			} else {
-				store.clear();
-			}
-			const result = computeFn(r);
-			if (result) {
-				store.add(result);
-			}
-			return result;
-		},
-		undefined,
-		() => {
-			if (store) {
-				store.dispose();
-				store = undefined;
-			}
-		},
-		strictEquals
-	);
 }
 
 export const enum DerivedState {
@@ -195,6 +40,16 @@ export const enum DerivedState {
 	upToDate = 3,
 }
 
+function derivedStateToString(state: DerivedState): string {
+	switch (state) {
+		case DerivedState.initial: return 'initial';
+		case DerivedState.dependenciesMightHaveChanged: return 'dependenciesMightHaveChanged';
+		case DerivedState.stale: return 'stale';
+		case DerivedState.upToDate: return 'upToDate';
+		default: return '<unknown>';
+	}
+}
+
 export class Derived<T, TChangeSummary = any, TChange = void> extends BaseObservable<T, TChange> implements IDerivedReader<TChange>, IObserver {
 	private _state = DerivedState.initial;
 	private _value: T | undefined = undefined;
@@ -205,6 +60,11 @@ export class Derived<T, TChangeSummary = any, TChange = void> extends BaseObserv
 	private _isUpdating = false;
 	private _isComputing = false;
 	private _didReportChange = false;
+	private _isInBeforeUpdate = false;
+	private _isReaderValid = false;
+	private _store: DisposableStore | undefined = undefined;
+	private _delayedStore: DisposableStore | undefined = undefined;
+	private _removedObserverToCallEndUpdateOn: Set<IObserver> | null = null;
 
 	public override get debugName(): string {
 		return this._debugNameData.getDebugName(this) ?? '(anonymous)';
@@ -216,8 +76,9 @@ export class Derived<T, TChangeSummary = any, TChange = void> extends BaseObserv
 		private readonly _changeTracker: IChangeTracker<TChangeSummary> | undefined,
 		private readonly _handleLastObserverRemoved: (() => void) | undefined = undefined,
 		private readonly _equalityComparator: EqualityComparer<T>,
+		debugLocation: DebugLocation,
 	) {
-		super();
+		super(debugLocation);
 		this._changeSummary = this._changeTracker?.createChangeSummary(undefined);
 	}
 
@@ -233,6 +94,15 @@ export class Derived<T, TChangeSummary = any, TChange = void> extends BaseObserv
 			d.removeObserver(this);
 		}
 		this._dependencies.clear();
+
+		if (this._store !== undefined) {
+			this._store.dispose();
+			this._store = undefined;
+		}
+		if (this._delayedStore !== undefined) {
+			this._delayedStore.dispose();
+			this._delayedStore = undefined;
+		}
 
 		this._handleLastObserverRemoved?.();
 	}
@@ -295,29 +165,41 @@ export class Derived<T, TChangeSummary = any, TChange = void> extends BaseObserv
 	}
 
 	private _recompute() {
+		let didChange = false;
+		this._isComputing = true;
+		this._didReportChange = false;
+
 		const emptySet = this._dependenciesToBeRemoved;
 		this._dependenciesToBeRemoved = this._dependencies;
 		this._dependencies = emptySet;
 
-		const hadValue = this._state !== DerivedState.initial;
-		const oldValue = this._value;
-		this._state = DerivedState.upToDate;
-
-		let didChange = false;
-
-		this._isComputing = true;
-		this._didReportChange = false;
-
 		try {
 			const changeSummary = this._changeSummary!;
+
+			this._isReaderValid = true;
+			if (this._changeTracker) {
+				this._isInBeforeUpdate = true;
+				this._changeTracker.beforeUpdate?.(this, changeSummary);
+				this._isInBeforeUpdate = false;
+				this._changeSummary = this._changeTracker?.createChangeSummary(changeSummary);
+			}
+
+			const hadValue = this._state !== DerivedState.initial;
+			const oldValue = this._value;
+			this._state = DerivedState.upToDate;
+
+			const delayedStore = this._delayedStore;
+			if (delayedStore !== undefined) {
+				this._delayedStore = undefined;
+			}
 			try {
-				this._isReaderValid = true;
-				if (this._changeTracker) {
-					this._changeTracker.beforeUpdate?.(this, changeSummary);
-					this._changeSummary = this._changeTracker?.createChangeSummary(changeSummary);
+				if (this._store !== undefined) {
+					this._store.dispose();
+					this._store = undefined;
 				}
 				/** might call {@link handleChange} indirectly, which could invalidate us */
 				this._value = this._computeFn(this, changeSummary);
+
 			} finally {
 				this._isReaderValid = false;
 				// We don't want our observed observables to think that they are (not even temporarily) not being observed.
@@ -326,6 +208,10 @@ export class Derived<T, TChangeSummary = any, TChange = void> extends BaseObserv
 					o.removeObserver(this);
 				}
 				this._dependenciesToBeRemoved.clear();
+
+				if (delayedStore !== undefined) {
+					delayedStore.dispose();
+				}
 			}
 
 			didChange = this._didReportChange || (hadValue && !(this._equalityComparator(oldValue!, this._value)));
@@ -386,8 +272,6 @@ export class Derived<T, TChangeSummary = any, TChange = void> extends BaseObserv
 		}
 	}
 
-	private _removedObserverToCallEndUpdateOn: Set<IObserver> | null = null;
-
 	public endUpdate<T>(_observable: IObservable<T>): void {
 		this._updateCount--;
 		if (this._updateCount === 0) {
@@ -418,7 +302,7 @@ export class Derived<T, TChangeSummary = any, TChange = void> extends BaseObserv
 	}
 
 	public handleChange<T, TChange>(observable: IObservableWithChange<T, TChange>, change: TChange): void {
-		if (this._dependencies.has(observable) && !this._dependenciesToBeRemoved.has(observable)) {
+		if (this._dependencies.has(observable) && !this._dependenciesToBeRemoved.has(observable) || this._isInBeforeUpdate) {
 			getLogger()?.handleDerivedDependencyChanged(this, observable, change);
 
 			let shouldReact = false;
@@ -426,6 +310,7 @@ export class Derived<T, TChangeSummary = any, TChange = void> extends BaseObserv
 				shouldReact = this._changeTracker ? this._changeTracker.handleChange({
 					changedObservable: observable,
 					change,
+					// eslint-disable-next-line local/code-no-any-casts
 					didChange: (o): this is any => o === observable as any,
 				}, this._changeSummary!) : true;
 			} catch (e) {
@@ -445,10 +330,13 @@ export class Derived<T, TChangeSummary = any, TChange = void> extends BaseObserv
 	}
 
 	// IReader Implementation
-	private _isReaderValid = false;
+
+	private _ensureReaderValid(): void {
+		if (!this._isReaderValid) { throw new BugIndicatingError('The reader object cannot be used outside its compute function!'); }
+	}
 
 	public readObservable<T>(observable: IObservable<T>): T {
-		if (!this._isReaderValid) { throw new BugIndicatingError('The reader object cannot be used outside its compute function!'); }
+		this._ensureReaderValid();
 
 		// Subscribe before getting the value to enable caching
 		observable.addObserver(this);
@@ -461,7 +349,7 @@ export class Derived<T, TChangeSummary = any, TChange = void> extends BaseObserv
 	}
 
 	public reportChange(change: TChange): void {
-		if (!this._isReaderValid) { throw new BugIndicatingError('The reader object cannot be used outside its compute function!'); }
+		this._ensureReaderValid();
 
 		this._didReportChange = true;
 		// TODO add logging
@@ -470,14 +358,30 @@ export class Derived<T, TChangeSummary = any, TChange = void> extends BaseObserv
 		}
 	}
 
+	get store(): DisposableStore {
+		this._ensureReaderValid();
+
+		if (this._store === undefined) {
+			this._store = new DisposableStore();
+		}
+		return this._store;
+	}
+
+	get delayedStore(): DisposableStore {
+		this._ensureReaderValid();
+
+		if (this._delayedStore === undefined) {
+			this._delayedStore = new DisposableStore();
+		}
+		return this._delayedStore;
+	}
+
 	public override addObserver(observer: IObserver): void {
 		const shouldCallBeginUpdate = !this._observers.has(observer) && this._updateCount > 0;
 		super.addObserver(observer);
 
 		if (shouldCallBeginUpdate) {
-			if (this._removedObserverToCallEndUpdateOn && this._removedObserverToCallEndUpdateOn.has(observer)) {
-				this._removedObserverToCallEndUpdateOn.delete(observer);
-			} else {
+			if (!this._removedObserverToCallEndUpdateOn?.delete(observer)) {
 				observer.beginUpdate(this);
 			}
 		}
@@ -496,6 +400,7 @@ export class Derived<T, TChangeSummary = any, TChange = void> extends BaseObserv
 	public debugGetState() {
 		return {
 			state: this._state,
+			stateStr: derivedStateToString(this._state),
 			updateCount: this._updateCount,
 			isComputing: this._isComputing,
 			dependencies: this._dependencies,
@@ -504,7 +409,21 @@ export class Derived<T, TChangeSummary = any, TChange = void> extends BaseObserv
 	}
 
 	public debugSetValue(newValue: unknown) {
+		// eslint-disable-next-line local/code-no-any-casts
 		this._value = newValue as any;
+	}
+
+	public debugRecompute(): void {
+		this.beginUpdate(this);
+		try {
+			if (!this._isComputing) {
+				this._recompute();
+			} else {
+				this._state = DerivedState.stale;
+			}
+		} finally {
+			this.endUpdate(this);
+		}
 	}
 
 	public setValue(newValue: T, tx: ITransaction, change: TChange): void {
@@ -526,6 +445,7 @@ export class DerivedWithSetter<T, TChangeSummary = any, TOutChanges = any> exten
 		handleLastObserverRemoved: (() => void) | undefined = undefined,
 		equalityComparator: EqualityComparer<T>,
 		public readonly set: (value: T, tx: ITransaction | undefined, change: TOutChanges) => void,
+		debugLocation: DebugLocation,
 	) {
 		super(
 			debugNameData,
@@ -533,6 +453,7 @@ export class DerivedWithSetter<T, TChangeSummary = any, TOutChanges = any> exten
 			changeTracker,
 			handleLastObserverRemoved,
 			equalityComparator,
+			debugLocation,
 		);
 	}
 }

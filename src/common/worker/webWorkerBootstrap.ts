@@ -6,7 +6,7 @@
 import { IWebWorkerServerRequestHandler, IWebWorkerServerRequestHandlerFactory, WebWorkerServer } from './webWorker';
 
 type MessageEvent = {
-	data: any;
+	data: unknown;
 };
 
 declare const globalThis: {

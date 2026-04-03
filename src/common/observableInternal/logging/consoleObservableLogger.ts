@@ -3,12 +3,13 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { AutorunObserver } from '../autorun';
-import { IObservable, TransactionImpl } from '../base';
-import { Derived } from '../derived';
+import { IObservable } from '../base';
+import { TransactionImpl } from '../transaction';
 import { IObservableLogger, IChangeInformation, addLogger } from './logging';
-import { FromEventObservable } from '../utils';
+import { FromEventObservable } from '../observables/observableFromEvent';
 import { getClassName } from '../debugName';
+import { Derived } from '../observables/derivedImpl';
+import { AutorunObserver } from '../reactions/autorunImpl';
 
 let consoleObservableLogger: ConsoleObservableLogger | undefined;
 
@@ -76,6 +77,7 @@ export class ConsoleObservableLogger implements IObservableLogger {
 			const debugTrackUpdating = false;
 			if (debugTrackUpdating) {
 				const updating: IObservable<any>[] = [];
+				// eslint-disable-next-line local/code-no-any-casts
 				(derived as any).__debugUpdating = updating;
 
 				const existingBeginUpdate = derived.beginUpdate;

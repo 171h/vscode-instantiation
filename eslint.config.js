@@ -7,6 +7,8 @@ export default antfu(
     rules: {
       'ts/no-namespace': 'off',
       'ts/explicit-function-return-type': 'off',
+      'no-console': 'off',
+      'node/prefer-global/process': 'off',
     },
     ignores: [
       'src/common',

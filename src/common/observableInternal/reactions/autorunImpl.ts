@@ -3,150 +3,12 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { IObservable, IObservableWithChange, IObserver, IReader } from './base';
-import { DebugNameData, IDebugNameData } from './debugName';
-import { assertFn, BugIndicatingError, DisposableStore, IDisposable, markAsDisposed, onBugIndicatingError, toDisposable, trackDisposable } from './commonFacade/deps';
-import { getLogger } from './logging/logging';
-import { IChangeTracker } from './changeTracker';
-
-/**
- * Runs immediately and whenever a transaction ends and an observed observable changed.
- * {@link fn} should start with a JS Doc using `@description` to name the autorun.
- */
-export function autorun(fn: (reader: IReader) => void): IDisposable {
-	return new AutorunObserver(
-		new DebugNameData(undefined, undefined, fn),
-		fn,
-		undefined
-	);
-}
-
-/**
- * Runs immediately and whenever a transaction ends and an observed observable changed.
- * {@link fn} should start with a JS Doc using `@description` to name the autorun.
- */
-export function autorunOpts(options: IDebugNameData & {}, fn: (reader: IReader) => void): IDisposable {
-	return new AutorunObserver(
-		new DebugNameData(options.owner, options.debugName, options.debugReferenceFn ?? fn),
-		fn,
-		undefined
-	);
-}
-
-/**
- * Runs immediately and whenever a transaction ends and an observed observable changed.
- * {@link fn} should start with a JS Doc using `@description` to name the autorun.
- *
- * Use `changeTracker.createChangeSummary` to create a "change summary" that can collect the changes.
- * Use `changeTracker.handleChange` to add a reported change to the change summary.
- * The run function is given the last change summary.
- * The change summary is discarded after the run function was called.
- *
- * @see autorun
- */
-export function autorunHandleChanges<TChangeSummary>(
-	options: IDebugNameData & {
-		changeTracker: IChangeTracker<TChangeSummary>;
-	},
-	fn: (reader: IReader, changeSummary: TChangeSummary) => void
-): IDisposable {
-	return new AutorunObserver(
-		new DebugNameData(options.owner, options.debugName, options.debugReferenceFn ?? fn),
-		fn,
-		options.changeTracker,
-	);
-}
-
-/**
- * @see autorunHandleChanges (but with a disposable store that is cleared before the next run or on dispose)
- */
-export function autorunWithStoreHandleChanges<TChangeSummary>(
-	options: IDebugNameData & {
-		changeTracker: IChangeTracker<TChangeSummary>;
-	},
-	fn: (reader: IReader, changeSummary: TChangeSummary, store: DisposableStore) => void
-): IDisposable {
-	const store = new DisposableStore();
-	const disposable = autorunHandleChanges(
-		{
-			owner: options.owner,
-			debugName: options.debugName,
-			debugReferenceFn: options.debugReferenceFn ?? fn,
-			changeTracker: options.changeTracker,
-		},
-		(reader, changeSummary) => {
-			store.clear();
-			fn(reader, changeSummary, store);
-		}
-	);
-	return toDisposable(() => {
-		disposable.dispose();
-		store.dispose();
-	});
-}
-
-/**
- * @see autorun (but with a disposable store that is cleared before the next run or on dispose)
- */
-export function autorunWithStore(fn: (reader: IReader, store: DisposableStore) => void): IDisposable {
-	const store = new DisposableStore();
-	const disposable = autorunOpts(
-		{
-			owner: undefined,
-			debugName: undefined,
-			debugReferenceFn: fn,
-		},
-		reader => {
-			store.clear();
-			fn(reader, store);
-		}
-	);
-	return toDisposable(() => {
-		disposable.dispose();
-		store.dispose();
-	});
-}
-
-export function autorunDelta<T>(
-	observable: IObservable<T>,
-	handler: (args: { lastValue: T | undefined; newValue: T }) => void
-): IDisposable {
-	let _lastValue: T | undefined;
-	return autorunOpts({ debugReferenceFn: handler }, (reader) => {
-		const newValue = observable.read(reader);
-		const lastValue = _lastValue;
-		_lastValue = newValue;
-		handler({ lastValue, newValue });
-	});
-}
-
-export function autorunIterableDelta<T>(
-	getValue: (reader: IReader) => Iterable<T>,
-	handler: (args: { addedValues: T[]; removedValues: T[] }) => void,
-	getUniqueIdentifier: (value: T) => unknown = v => v,
-) {
-	const lastValues = new Map<unknown, T>();
-	return autorunOpts({ debugReferenceFn: getValue }, (reader) => {
-		const newValues = new Map();
-		const removedValues = new Map(lastValues);
-		for (const value of getValue(reader)) {
-			const id = getUniqueIdentifier(value);
-			if (lastValues.has(id)) {
-				removedValues.delete(id);
-			} else {
-				newValues.set(id, value);
-				lastValues.set(id, value);
-			}
-		}
-		for (const id of removedValues.keys()) {
-			lastValues.delete(id);
-		}
-
-		if (newValues.size || removedValues.size) {
-			handler({ addedValues: [...newValues.values()], removedValues: [...removedValues.values()] });
-		}
-	});
-}
+import { IObservable, IObservableWithChange, IObserver, IReaderWithStore } from '../base';
+import { DebugNameData } from '../debugName';
+import { assertFn, BugIndicatingError, DisposableStore, IDisposable, markAsDisposed, onBugIndicatingError, trackDisposable } from '../commonFacade/deps';
+import { getLogger } from '../logging/logging';
+import { IChangeTracker } from '../changeTracker';
+import { DebugLocation } from '../debugLocation';
 
 export const enum AutorunState {
 	/**
@@ -162,7 +24,16 @@ export const enum AutorunState {
 	upToDate = 3,
 }
 
-export class AutorunObserver<TChangeSummary = any> implements IObserver, IReader, IDisposable {
+function autorunStateToString(state: AutorunState): string {
+	switch (state) {
+		case AutorunState.dependenciesMightHaveChanged: return 'dependenciesMightHaveChanged';
+		case AutorunState.stale: return 'stale';
+		case AutorunState.upToDate: return 'upToDate';
+		default: return '<unknown>';
+	}
+}
+
+export class AutorunObserver<TChangeSummary = any> implements IObserver, IReaderWithStore, IDisposable {
 	private _state = AutorunState.stale;
 	private _updateCount = 0;
 	private _disposed = false;
@@ -170,6 +41,7 @@ export class AutorunObserver<TChangeSummary = any> implements IObserver, IReader
 	private _dependenciesToBeRemoved = new Set<IObservable<any>>();
 	private _changeSummary: TChangeSummary | undefined;
 	private _isRunning = false;
+	private _iteration = 0;
 
 	public get debugName(): string {
 		return this._debugNameData.getDebugName(this) ?? '(anonymous)';
@@ -177,11 +49,12 @@ export class AutorunObserver<TChangeSummary = any> implements IObserver, IReader
 
 	constructor(
 		public readonly _debugNameData: DebugNameData,
-		public readonly _runFn: (reader: IReader, changeSummary: TChangeSummary) => void,
+		public readonly _runFn: (reader: IReaderWithStore, changeSummary: TChangeSummary) => void,
 		private readonly _changeTracker: IChangeTracker<TChangeSummary> | undefined,
+		debugLocation: DebugLocation
 	) {
 		this._changeSummary = this._changeTracker?.createChangeSummary(undefined);
-		getLogger()?.handleAutorunCreated(this);
+		getLogger()?.handleAutorunCreated(this, debugLocation);
 		this._run();
 
 		trackDisposable(this);
@@ -196,6 +69,13 @@ export class AutorunObserver<TChangeSummary = any> implements IObserver, IReader
 			o.removeObserver(this); // Warning: external call!
 		}
 		this._dependencies.clear();
+
+		if (this._store !== undefined) {
+			this._store.dispose();
+		}
+		if (this._delayedStore !== undefined) {
+			this._delayedStore.dispose();
+		}
 
 		getLogger()?.handleAutorunDisposed(this);
 		markAsDisposed(this);
@@ -212,17 +92,29 @@ export class AutorunObserver<TChangeSummary = any> implements IObserver, IReader
 			if (!this._disposed) {
 				getLogger()?.handleAutorunStarted(this);
 				const changeSummary = this._changeSummary!;
+				const delayedStore = this._delayedStore;
+				if (delayedStore !== undefined) {
+					this._delayedStore = undefined;
+				}
 				try {
 					this._isRunning = true;
 					if (this._changeTracker) {
 						this._changeTracker.beforeUpdate?.(this, changeSummary);
 						this._changeSummary = this._changeTracker.createChangeSummary(changeSummary); // Warning: external call!
 					}
+					if (this._store !== undefined) {
+						this._store.dispose();
+						this._store = undefined;
+					}
+
 					this._runFn(this, changeSummary); // Warning: external call!
 				} catch (e) {
 					onBugIndicatingError(e);
 				} finally {
 					this._isRunning = false;
+					if (delayedStore !== undefined) {
+						delayedStore.dispose();
+					}
 				}
 			}
 		} finally {
@@ -245,6 +137,7 @@ export class AutorunObserver<TChangeSummary = any> implements IObserver, IReader
 	// IObserver implementation
 	public beginUpdate(_observable: IObservable<any>): void {
 		if (this._state === AutorunState.upToDate) {
+			this._checkIterations();
 			this._state = AutorunState.dependenciesMightHaveChanged;
 		}
 		this._updateCount++;
@@ -253,7 +146,11 @@ export class AutorunObserver<TChangeSummary = any> implements IObserver, IReader
 	public endUpdate(_observable: IObservable<any>): void {
 		try {
 			if (this._updateCount === 1) {
+				this._iteration = 1;
 				do {
+					if (this._checkIterations()) {
+						return;
+					}
 					if (this._state === AutorunState.dependenciesMightHaveChanged) {
 						this._state = AutorunState.upToDate;
 						for (const d of this._dependencies) {
@@ -265,6 +162,7 @@ export class AutorunObserver<TChangeSummary = any> implements IObserver, IReader
 						}
 					}
 
+					this._iteration++;
 					if (this._state !== AutorunState.upToDate) {
 						this._run(); // Warning: indirect external call!
 					}
@@ -279,6 +177,7 @@ export class AutorunObserver<TChangeSummary = any> implements IObserver, IReader
 
 	public handlePossibleChange(observable: IObservable<any>): void {
 		if (this._state === AutorunState.upToDate && this._isDependency(observable)) {
+			this._checkIterations();
 			this._state = AutorunState.dependenciesMightHaveChanged;
 		}
 	}
@@ -291,9 +190,11 @@ export class AutorunObserver<TChangeSummary = any> implements IObserver, IReader
 				const shouldReact = this._changeTracker ? this._changeTracker.handleChange({
 					changedObservable: observable,
 					change,
+					// eslint-disable-next-line local/code-no-any-casts
 					didChange: (o): this is any => o === observable as any,
 				}, this._changeSummary!) : true;
 				if (shouldReact) {
+					this._checkIterations();
 					this._state = AutorunState.stale;
 				}
 			} catch (e) {
@@ -308,8 +209,12 @@ export class AutorunObserver<TChangeSummary = any> implements IObserver, IReader
 
 	// IReader implementation
 
-	public readObservable<T>(observable: IObservable<T>): T {
+	private _ensureNoRunning(): void {
 		if (!this._isRunning) { throw new BugIndicatingError('The reader object cannot be used outside its compute function!'); }
+	}
+
+	public readObservable<T>(observable: IObservable<T>): T {
+		this._ensureNoRunning();
 
 		// In case the run action disposes the autorun
 		if (this._disposed) {
@@ -323,12 +228,39 @@ export class AutorunObserver<TChangeSummary = any> implements IObserver, IReader
 		return value;
 	}
 
+	private _store: DisposableStore | undefined = undefined;
+	get store(): DisposableStore {
+		this._ensureNoRunning();
+		if (this._disposed) {
+			throw new BugIndicatingError('Cannot access store after dispose');
+		}
+
+		if (this._store === undefined) {
+			this._store = new DisposableStore();
+		}
+		return this._store;
+	}
+
+	private _delayedStore: DisposableStore | undefined = undefined;
+	get delayedStore(): DisposableStore {
+		this._ensureNoRunning();
+		if (this._disposed) {
+			throw new BugIndicatingError('Cannot access store after dispose');
+		}
+
+		if (this._delayedStore === undefined) {
+			this._delayedStore = new DisposableStore();
+		}
+		return this._delayedStore;
+	}
+
 	public debugGetState() {
 		return {
 			isRunning: this._isRunning,
 			updateCount: this._updateCount,
 			dependencies: this._dependencies,
 			state: this._state,
+			stateStr: autorunStateToString(this._state),
 		};
 	}
 
@@ -339,8 +271,12 @@ export class AutorunObserver<TChangeSummary = any> implements IObserver, IReader
 			this._state = AutorunState.stale;
 		}
 	}
-}
 
-export namespace autorun {
-	export const Observer = AutorunObserver;
+	private _checkIterations(): boolean {
+		if (this._iteration > 100) {
+			onBugIndicatingError(new BugIndicatingError(`Autorun '${this.debugName}' is stuck in an infinite update loop.`));
+			return true;
+		}
+		return false;
+	}
 }

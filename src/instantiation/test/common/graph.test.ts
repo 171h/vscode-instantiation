@@ -2,11 +2,9 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { describe, it, beforeEach } from 'vitest';
 import assert from 'assert';
-// import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils';
 import { Graph } from '../../common/graph';
-import { describe, expect, it, beforeEach } from 'vitest'
-
 
 describe('Graph', () => {
 
@@ -15,8 +13,6 @@ describe('Graph', () => {
 	beforeEach(() => {
 		graph = new Graph<string>(s => s);
 	});
-
-	// ensureNoDisposablesAreLeakedInTestSuite();
 
 	it('is possible to lookup nodes that don\'t exist', function () {
 		assert.strictEqual(graph.lookup('ddd'), undefined);

@@ -3,10 +3,13 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { EqualityComparer } from './commonFacade/deps';
-import { BaseObservable, IObserver, ISettableObservable, ITransaction, TransactionImpl } from './base';
-import { DebugNameData } from './debugName';
-import { getLogger } from './logging/logging';
+import { EqualityComparer } from '../commonFacade/deps';
+import { IObserver, ISettableObservable, ITransaction } from '../base';
+import { TransactionImpl } from '../transaction';
+import { DebugNameData } from '../debugName';
+import { getLogger } from '../logging/logging';
+import { BaseObservable } from './baseObservable';
+import { DebugLocation } from '../debugLocation';
 
 /**
  * Holds off updating observers until the value is actually read.
@@ -26,8 +29,9 @@ export class LazyObservableValue<T, TChange = void>
 		private readonly _debugNameData: DebugNameData,
 		initialValue: T,
 		private readonly _equalityComparator: EqualityComparer<T>,
+		debugLocation: DebugLocation
 	) {
-		super();
+		super(debugLocation);
 		this._value = initialValue;
 	}
 
