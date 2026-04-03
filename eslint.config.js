@@ -9,6 +9,7 @@ export default antfu(
       'ts/explicit-function-return-type': 'off',
       'no-console': 'off',
       'node/prefer-global/process': 'off',
+      'e18e/prefer-static-regex': 'off',
     },
     ignores: [
       'src/common',
